@@ -12,6 +12,7 @@
     <Product>SonarKnob</Product>
     <Description>Routes keyboard media-volume keys to the physical device SteelSeries Sonar outputs to.</Description>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>assets\icon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

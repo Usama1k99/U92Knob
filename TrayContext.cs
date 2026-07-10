@@ -40,7 +40,7 @@ internal sealed class TrayContext : ApplicationContext
 
         _tray = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = LoadAppIcon(),
             Visible = true,
             Text = "SonarKnob",
             ContextMenuStrip = menu,
@@ -120,6 +120,18 @@ internal sealed class TrayContext : ApplicationContext
     {
         int i = friendlyName.LastIndexOf(" (", StringComparison.Ordinal);
         return i > 0 ? friendlyName[..i] : friendlyName;
+    }
+
+    private static Icon LoadAppIcon()
+    {
+        try
+        {
+            return Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+        }
+        catch
+        {
+            return SystemIcons.Application;
+        }
     }
 
     private static bool IsAutostartEnabled()

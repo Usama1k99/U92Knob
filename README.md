@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon.png" width="112" alt="SonarKnob"></p>
+
 # SonarKnob
 
 [![Release](https://github.com/hartmanfrost/SonarKnob/actions/workflows/release.yml/badge.svg)](https://github.com/hartmanfrost/SonarKnob/actions/workflows/release.yml)
@@ -8,11 +10,16 @@ the Sonar *Game* channel.
 
 ## Download
 
-Grab the latest zip from [Releases](https://github.com/hartmanfrost/SonarKnob/releases)
-(framework-dependent win-x64 build — needs the
-[.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)),
-unzip anywhere, then run `Install-SonarKnobService.ps1` (see below). Or build
-from source.
+Grab a zip from [Releases](https://github.com/hartmanfrost/SonarKnob/releases)
+(win-x64), unzip anywhere, then run `Install-SonarKnobService.ps1` (see below):
+
+- **`SonarKnob-v*-win-x64.zip`** (~1.3 MB) — needs the
+  [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0).
+- **`SonarKnob-v*-win-x64-standalone.zip`** (~65 MB) — single-file exe with the
+  runtime bundled; nothing to install. (WinForms apps can't be trimmed, hence
+  the size.)
+
+Or build from source.
 
 ## Why this is needed
 
@@ -107,6 +114,11 @@ path without keyboard injection (use `0` to verify detection without changing vo
 ```
 dotnet build -c Release
 dotnet publish -c Release -o publish        # framework-dependent (needs .NET 8 Desktop runtime)
+
+# standalone single-file exe (no .NET needed on the target machine, ~70 MB):
+dotnet publish -c Release -r win-x64 --self-contained true -o publish `
+  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true
 ```
 
 Target: `net8.0-windows`, WinForms, NAudio 2.2.1, Microsoft.Data.Sqlite 8.0.8.
