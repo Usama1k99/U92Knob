@@ -1,0 +1,16 @@
+# Build output
+bin/
+obj/
+publish/
+
+# User-specific / IDE
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+*.DotSettings.user
+
+# Test / temp
+*.log
+TestResults/

@@ -1,0 +1,106 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: # manual run: builds and uploads the artifact, no release
+
+permissions:
+  contents: write # create the GitHub Release and upload assets
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $ref = "${env:GITHUB_REF_NAME}"
+          $version = if ($ref -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else { "0.0.0" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Building version $version (ref: $ref)"
+
+      - name: Publish (framework-dependent, win-x64, no debug info)
+        shell: pwsh
+        run: >
+          dotnet publish SonarKnob.csproj
+          -c Release
+          -r win-x64
+          --self-contained false
+          -o out/publish
+          -p:Version=${{ steps.ver.outputs.version }}
+          -p:DebugType=none
+          -p:DebugSymbols=false
+          -p:GenerateDocumentationFile=false
+
+      # Strip anything that is not needed at runtime: debug symbols, XML docs,
+      # crash-dump helper. Then hard-fail if any debug artifact survived.
+      - name: Clean artifact (strip debug symbols etc.)
+        shell: pwsh
+        run: |
+          $publish = "out/publish"
+          Get-ChildItem $publish -Recurse -Include *.pdb, *.xml, createdump.exe |
+            ForEach-Object { Write-Host "removing $($_.FullName)"; Remove-Item $_.FullName -Force }
+
+          $leftovers = Get-ChildItem $publish -Recurse -Include *.pdb
+          if ($leftovers) { throw "Debug symbols still present: $($leftovers.FullName -join ', ')" }
+
+          Write-Host "`nFinal artifact contents:"
+          Get-ChildItem $publish -Recurse -File |
+            Sort-Object FullName |
+            ForEach-Object { "{0,10:N0}  {1}" -f $_.Length, $_.FullName.Substring((Resolve-Path $publish).Path.Length + 1) }
+
+      # Zip layout mirrors the repo so Install-SonarKnobService.ps1 finds publish\SonarKnob.exe.
+      - name: Package zip
+        id: pack
+        shell: pwsh
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          $stage = "out/SonarKnob-v$version-win-x64"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item out/publish -Destination (Join-Path $stage "publish") -Recurse
+          Copy-Item Install-SonarKnobService.ps1, Uninstall-SonarKnobService.ps1, README.md, LICENSE -Destination $stage
+
+          $zip = "SonarKnob-v$version-win-x64.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath "out/$zip" -CompressionLevel Optimal
+
+          $hash = (Get-FileHash "out/$zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Out-File "out/$zip.sha256" -Encoding ascii
+          "zip=out/$zip" >> $env:GITHUB_OUTPUT
+          Write-Host "Packaged out/$zip (sha256: $hash)"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonarKnob-v${{ steps.ver.outputs.version }}-win-x64
+          path: ${{ steps.pack.outputs.zip }}
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.pack.outputs.zip }}
+            ${{ steps.pack.outputs.zip }}.sha256
+          generate_release_notes: true
+          body: |
+            Framework-dependent build for **Windows x64** — requires the
+            [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0).
+
+            **Install:** unzip, then run `Install-SonarKnobService.ps1`
+            (registers a logon task and starts SonarKnob). See README for details.
