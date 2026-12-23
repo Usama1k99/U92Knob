@@ -23,7 +23,7 @@ The file is not code-signed, so Windows may show "Windows protected your PC" the
 
 - **Steps like Windows.** Each detent moves along the same 2% grid Windows uses: from 31% up goes to 34, down goes to 30. Turning up unmutes, turning down does not. You can pick another step from 1% to 10%.
 - **Looks and moves like the Windows 11 flyout.** Position, size, timing and curves were measured from the real one. It runs at your screen's refresh rate.
-- **Small in games.** Over a fullscreen or borderless game it becomes a slim pill close to the screen edge. Choose any corner or centre edge, use the full-size overlay, or turn it off.
+- **Small in games.** Over a borderless game it becomes a slim pill close to the screen edge. Choose any corner or centre edge, use the full-size overlay, or turn it off.
 - **Follows Sonar.** Change Sonar's output device and the knob follows. Streamer mode is supported. With Sonar off, it controls the Windows default device.
 - **Light.** One 0.6 MB file, about 22 MB of memory, and no CPU use while idle.
 

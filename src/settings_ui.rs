@@ -521,7 +521,7 @@ impl App {
     fn game_card(&mut self, r: Rect, preview: &mut Option<bool>) {
         self.card(r);
         let x = r.x + 18.0;
-        self.c.text("In fullscreen games", &self.fonts.heading, Rect::new(x, r.y + 14.0, 250.0, 24.0), Align::Left, self.pal.text);
+        self.c.text("In borderless games", &self.fonts.heading, Rect::new(x, r.y + 14.0, 250.0, 24.0), Align::Left, self.pal.text);
         let modes = [GameMode::Compact, GameMode::Full, GameMode::Off];
         let picked = modes.iter().position(|m| *m == self.settings.game_mode).unwrap_or(0);
         if let Some(i) = self.segments(40, Rect::new(x, r.y + 48.0, r.w - 36.0, 32.0), &["Compact", "Full size", "Off"], picked) {
@@ -533,9 +533,10 @@ impl App {
             self.settings.game_position = p;
             *preview = Some(true);
         }
-        let note = Rect::new(x, r.y + 228.0, r.w - 36.0, 18.0);
-        self.c.text("Visible in borderless games. Exclusive fullscreen", &self.fonts.small, note, Align::Left, self.pal.dim);
-        self.c.text("hides overlays, but the knob works in both.", &self.fonts.small, note.offset(0.0, 17.0), Align::Left, self.pal.dim);
+        // Not an option: Windows never shows overlays there, so say so instead of offering one.
+        let mid = r.y + 247.0;
+        self.label("Exclusive fullscreen", x, mid, 140.0);
+        self.c.text("Knob works, no overlay", &self.fonts.small, Rect::new(x + 140.0, mid - 10.0, r.w - 176.0, 20.0), Align::Right, self.pal.dim);
     }
 
     fn behaviour_card(&mut self, r: Rect) {
