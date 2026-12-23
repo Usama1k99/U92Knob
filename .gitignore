@@ -1,16 +1,12 @@
-# Build output
+# Rust
+target/
+
+# Leftovers of the C# version
 bin/
 obj/
 publish/
 
-# User-specific / IDE
-*.user
-*.suo
+*.log
 .vs/
 .vscode/
 .idea/
-*.DotSettings.user
-
-# Test / temp
-*.log
-TestResults/

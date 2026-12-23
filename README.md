@@ -1,140 +1,84 @@
-<p align="center"><img src="assets/icon.png" width="112" alt="SonarKnob"></p>
+<p align="center"><img src="assets/icon.png" width="112" alt="U92Knob icon"></p>
 
-# SonarKnob
+# U92Knob
 
-[![Release](https://github.com/hartmanfrost/SonarKnob/actions/workflows/release.yml/badge.svg)](https://github.com/hartmanfrost/SonarKnob/actions/workflows/release.yml)
+**Your keyboard's volume knob, controlling the device you actually hear, even with SteelSeries Sonar on.**
 
-Makes your keyboard's **media volume keys / volume knob** control the **physical
-output device that SteelSeries Sonar (GG) is currently routing to** — instead of
-the Sonar *Game* channel.
+> U92Knob is a fork of [SonarKnob](https://github.com/hartmanfrost/SonarKnob) by Vladyslav Kovalenko ([@hartmanfrost](https://github.com/hartmanfrost)).
+> The original idea and the way Sonar's output device is found come from there. U92Knob is a rewrite in Rust with Windows-style volume steps, a new overlay that is safe in fullscreen games, and a new settings window.
+
+When SteelSeries Sonar is on, Windows sends the volume keys to Sonar's virtual *Gaming* device instead of your headphones or speakers. U92Knob catches those keys and changes the volume of the real device behind Sonar.
+
+![The overlay on the desktop and the compact overlay in a game](assets/overlay.png)
 
 ## Download
 
-Grab a zip from [Releases](https://github.com/hartmanfrost/SonarKnob/releases)
-(win-x64), unzip anywhere, then run `Install-SonarKnobService.ps1` (see below):
+1. Get **`U92Knob.exe`** from the [latest release](https://github.com/Usama1k99/U92Knob/releases/latest).
+2. Run it. There is nothing to install.
+3. Click the tray icon for settings, and turn on **Start with Windows** if you want it.
 
-- **`SonarKnob-v*-win-x64.zip`** (~1.3 MB) — needs the
-  [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0).
-- **`SonarKnob-v*-win-x64-standalone.zip`** (~65 MB) — single-file exe with the
-  runtime bundled; nothing to install. (WinForms apps can't be trimmed, hence
-  the size.)
+The file is not code-signed, so Windows may show "Windows protected your PC" the first time. Choose **More info**, then **Run anyway**. Needs 64-bit Windows 10 or 11.
 
-Or build from source.
+## What it does
 
-## Why this is needed
+- **Steps like Windows.** Each detent moves along the same 2% grid Windows uses: from 31% up goes to 34, down goes to 30. Turning up unmutes, turning down does not. You can pick another step from 1% to 10%.
+- **Looks and moves like the Windows 11 flyout.** Position, size, timing and curves were measured from the real one. It runs at your screen's refresh rate.
+- **Small in games.** Over a fullscreen or borderless game it becomes a slim pill close to the screen edge. Choose any corner or centre edge, use the full-size overlay, or turn it off.
+- **Follows Sonar.** Change Sonar's output device and the knob follows. Streamer mode is supported. With Sonar off, it controls the Windows default device.
+- **Light.** One 0.6 MB file, about 22 MB of memory, and no CPU use while idle.
 
-When SteelSeries Sonar is on, it sets its own virtual device
-`SteelSeries Sonar - Gaming` as the Windows **default** output. Your volume keys
-send standard `Volume Up/Down/Mute` to the default device, so they end up
-controlling the Sonar *Game* channel. SteelSeries does not allow binding the knob
-to the Master / output device
-([support article](https://support.steelseries.com/hc/en-us/articles/26333237457421-Can-I-control-Master-volume)).
+![Settings window](assets/settings.png)
 
-SonarKnob fixes this in the background:
+## Games
 
-1. A global low-level keyboard hook intercepts `Volume Up/Down/Mute` and
-   **swallows** them (so the Sonar Game channel is never touched).
-2. It finds the device Sonar outputs to (see below) and changes **that** device's
-   volume (±5% per detent) / toggles mute, showing a small on-screen indicator.
+| Display mode | Knob | Overlay |
+|---|---|---|
+| Borderless, windowed fullscreen | Works | Visible |
+| Exclusive fullscreen | Works | Not visible |
 
-### How the output device is detected
+In exclusive fullscreen, Windows either hides another program's window or ends the game's fullscreen mode, which drops you on the desktop. U92Knob always takes the first option, so the game is never interrupted. To see the overlay, set the game to borderless.
 
-- **Primary — Sonar's own config.** Sonar persists its settings in a SQLite database
-  at `%ProgramData%\SteelSeries\GG\apps\sonar\db\database.db`. The `key_value` table
-  holds the selected output endpoint per channel: `LAST_SELECTED_GAME` (and, with
-  "link all" on, the other render channels) is a Windows endpoint id like
-  `{0.0.0.00000000}.{guid}`. SonarKnob reads this **read-only** while GG is running
-  and maps the id to the device. This is authoritative and known even when the device
-  is offline (e.g. Bluetooth headphones in standby — the tray shows it as `(offline)`).
-- **Fallback — live audio session.** If the config can't be read, it scans active,
-  **non-virtual** render endpoints for one hosting a session owned by a SteelSeries
-  process (`SteelSeriesSonar` / `SteelSeriesEngine` / `SteelSeriesGG`).
+U92Knob does not inject anything into games.
 
-Detection is dynamic: change Sonar's output device and SonarKnob follows within a few
-seconds. If the device is offline or no output is found, the keys fall back to normal
-Windows behavior.
+**The knob does nothing in one particular game?** The game probably runs as administrator, and Windows hides its key presses from normal programs. Run [`scripts/Install-ElevatedTask.ps1`](scripts/Install-ElevatedTask.ps1) to start U92Knob as administrator at sign-in. [`Uninstall-ElevatedTask.ps1`](scripts/Uninstall-ElevatedTask.ps1) undoes it.
 
-> Note: this controls the **device's Windows volume** (the endpoint level of e.g. your
-> headphones). Sonar additionally has its own internal out-gain
-> (`HEADPHONE_OUT_VOLUME` / the Sonar UI slider) which is a separate stage.
+## Coming from SonarKnob
 
-## Run as a background service (autostart)
+Exit SonarKnob first. On its first start, U92Knob imports SonarKnob's settings. If you installed SonarKnob's scheduled task, remove it with SonarKnob's own uninstall script.
 
-> **Why not a real Windows Service?** A session‑0 Windows Service **cannot** install a
-> low-level keyboard hook for the interactive desktop — input events never reach
-> session 0, so the knob would do nothing. The supported equivalent for an input‑hook
-> app is a **logon Scheduled Task** that runs in your interactive session with highest
-> privileges. The scripts below register exactly that: it auto-starts at logon, runs
-> hidden, and restarts on failure — i.e. it behaves like a service while actually
-> working.
+## How it works
 
-Install (registers + starts; self-elevates via UAC):
+- A low-level keyboard hook catches the three volume keys. It only posts a message and returns, so typing is never delayed. If there is no device to control, the keys go to Windows untouched.
+- A second thread changes the volume through Windows' own `IAudioEndpointVolume` interface and draws the overlay with Direct2D.
+- The device comes from Sonar's settings database, opened read-only: `%ProgramData%\SteelSeries\GG\apps\sonar\db\database.db`. It is read again only when the file changes. If it cannot be read, U92Knob looks for the device a SteelSeries process is playing to.
+- The overlay window is layered and click-through while a game is in front. That combination matters: any other topmost window ends exclusive fullscreen, even one that never takes focus.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\Install-SonarKnobService.ps1
-```
+Settings are stored in `%APPDATA%\U92Knob\settings.json`.
 
-Uninstall (stops + removes the task; self-elevates via UAC):
+## Command line
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\Uninstall-SonarKnobService.ps1
-```
+| Command | |
+|---|---|
+| `U92Knob.exe` | Start, or open settings if it is already running |
+| `U92Knob.exe --settings` | Open settings |
+| `U92Knob.exe --probe` | Print devices, Sonar's choice and the device being controlled |
+| `U92Knob.exe --quit` | Exit the running copy |
 
-The install script publishes the app first if `publish\SonarKnob.exe` is missing.
-The task is named **SonarKnob** (visible in Task Scheduler).
+## Limits
 
-## Manual usage (without the service)
-
-Run `publish\SonarKnob.exe`. It sits in the system tray. Right-click for:
-
-- **Sonar output: …** — shows the currently detected device.
-- **Start with Windows** — simple per-user autostart (`HKCU\…\Run\SonarKnob`).
-  Not needed if you installed the service; the install/uninstall scripts manage this
-  entry for you.
-- **Exit**.
-
-Only one instance runs at a time (single-instance mutex), so the service task and a
-manual launch won't double up.
-
-### Diagnostics
-
-```
-SonarKnob.exe --probe                 # console: endpoints, sessions, config, resolver pick
-SonarKnob.exe --probe-file report.txt # same report written to a file (no console)
-SonarKnob.exe --apply 0 result.txt    # resolve + write volume back (0 = non-destructive self-test)
-```
-
-`--probe` lists every active render endpoint, its audio sessions/processes, the value
-read from Sonar's config (`LAST_SELECTED_GAME`) and the device it maps to, and the
-resolver's final pick. `--apply <delta> <file>` exercises the real resolve + volume
-path without keyboard injection (use `0` to verify detection without changing volume).
+- If Sonar sends its channels to different devices, the knob controls the *Game* channel's device.
+- The settings window works with the keyboard, but does not describe itself to screen readers yet.
 
 ## Build
 
-```
-dotnet build -c Release
-dotnet publish -c Release -o publish        # framework-dependent (needs .NET 8 Desktop runtime)
+Needs [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
 
-# standalone single-file exe (no .NET needed on the target machine, ~70 MB):
-dotnet publish -c Release -r win-x64 --self-contained true -o publish `
-  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
-  -p:IncludeNativeLibrariesForSelfExtract=true
+```
+cargo build --release
 ```
 
-Target: `net8.0-windows`, WinForms, NAudio 2.2.1, Microsoft.Data.Sqlite 8.0.8.
+The result is `target\release\U92Knob.exe`. Pushing a tag such as `v2.0.0` builds and publishes a release.
 
-## Tuning
+## Licence
 
-- **Step size:** `StepAmount` in `TrayContext.cs` (default `0.05` = 5%).
-- **Sonar config:** key/DB path in `SonarConfigReader.cs` (`LAST_SELECTED_GAME`,
-  `apps\sonar\db\database.db`).
-- **Fallback processes:** `SonarProcessNames` in `SonarOutputResolver.cs`.
-- **Cache refresh:** device/config TTLs in `SonarOutputResolver.cs` / warm-up interval
-  in `TrayContext.cs`.
-
-## Limitations
-
-- If Sonar routes different channels to *different* physical devices (link-all off),
-  SonarKnob follows the `GAME` channel's device.
-- Controls the endpoint (Windows) volume of the output device — for some headsets a
-  separate hardware/EU volume limiter may still cap loudness.
+[MIT](LICENSE). Copyright 2026 Vladyslav Kovalenko (SonarKnob) and Syed Usama (U92Knob).
