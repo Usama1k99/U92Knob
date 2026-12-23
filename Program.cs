@@ -5,6 +5,12 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (s, e) =>
+        {
+            try { File.WriteAllText("D:\\crash.txt", e.Exception.ToString()); } catch { }
+        };
+
         // Diagnostic mode: prints the device <-> session/process map and exits.
         if (args.Any(a => a.Equals("--probe", StringComparison.OrdinalIgnoreCase)))
         {
@@ -29,6 +35,37 @@ internal static class Program
                                System.Globalization.CultureInfo.InvariantCulture, out double delta))
         {
             Diagnostics.ApplyStep(delta, args[ap + 2]);
+            return;
+        }
+
+        // Render SettingsForm to image for validation
+        int sfIdx = Array.FindIndex(args, a => a.Equals("--screenshot-settings", StringComparison.OrdinalIgnoreCase));
+        if (sfIdx >= 0 && sfIdx + 1 < args.Length)
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            var settings = AppSettings.Load();
+            using var form = new SettingsForm(settings, _ => { }, () => { }, () => true, _ => { });
+            form.Show();
+            Application.DoEvents();
+            using var bmp = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
+            bmp.Save(args[sfIdx + 1], System.Drawing.Imaging.ImageFormat.Png);
+            form.Close();
+            return;
+        }
+
+        // Test OSD directly
+        if (args.Any(a => a.Equals("--test-osd", StringComparison.OrdinalIgnoreCase)))
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            var settings = AppSettings.Load();
+            var osd = new VolumeOsd(settings);
+            osd.ShowVolume("Realtek Audio", 1.0f, false);
+            Application.Run(osd);
             return;
         }
 

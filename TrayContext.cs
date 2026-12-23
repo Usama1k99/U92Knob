@@ -4,29 +4,61 @@ using NAudio.CoreAudioApi;
 namespace SonarKnob;
 
 /// <summary>
-/// Owns the tray icon, the keyboard hook and the resolver. A warm-up timer keeps
-/// the resolver cache fresh so the key-press path is a cheap cache hit.
+/// Owns the tray icon, the keyboard hook, the settings and the resolver.
+/// A warm-up timer keeps the resolver cache fresh so the key-press path is a cheap cache hit.
 /// </summary>
 internal sealed class TrayContext : ApplicationContext
 {
-    private const float StepAmount = 0.05f; // 5% per knob detent.
     private const string RunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "SonarKnob";
 
+    private AppSettings _settings;
     private readonly KeyboardHook _hook = new();
     private readonly SonarOutputResolver _resolver = new();
-    private readonly VolumeOsd _osd = new();
+    private readonly VolumeOsd _osd;
     private readonly NotifyIcon _tray;
     private readonly System.Windows.Forms.Timer _warmup;
     private readonly ToolStripMenuItem _statusItem;
+    private SettingsForm? _settingsForm;
 
     public TrayContext()
     {
+        _settings = AppSettings.Load();
+        _resolver.ManualDeviceId = _settings.ManualDeviceId;
+        _osd = new VolumeOsd(_settings);
+
+        _osd.OnVolumeChanged = (newLevel) =>
+        {
+            MMDevice? dev = _resolver.Resolve(DateTime.UtcNow);
+            if (dev != null)
+            {
+                dev.AudioEndpointVolume.MasterVolumeLevelScalar = newLevel;
+                if (newLevel > 0f && dev.AudioEndpointVolume.Mute)
+                    dev.AudioEndpointVolume.Mute = false;
+            }
+        };
+
+        _osd.OnMuteToggled = () =>
+        {
+            MMDevice? dev = _resolver.Resolve(DateTime.UtcNow);
+            if (dev != null)
+            {
+                dev.AudioEndpointVolume.Mute = !dev.AudioEndpointVolume.Mute;
+                _osd.ShowVolume(ShortName(dev.FriendlyName), dev.AudioEndpointVolume.MasterVolumeLevelScalar, dev.AudioEndpointVolume.Mute);
+            }
+        };
+
         _statusItem = new ToolStripMenuItem("Detecting Sonar output…") { Enabled = false };
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
+
+        var settingsItem = new ToolStripMenuItem("Settings…", null, (_, _) => OpenSettings())
+        {
+            Font = new Font(menu.Font, FontStyle.Bold)
+        };
+        menu.Items.Add(settingsItem);
 
         var startup = new ToolStripMenuItem("Start with Windows")
         {
@@ -35,6 +67,8 @@ internal sealed class TrayContext : ApplicationContext
         };
         startup.CheckedChanged += (_, _) => SetAutostart(startup.Checked);
         menu.Items.Add(startup);
+
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
         menu.Opening += (_, _) => UpdateStatusText();
 
@@ -44,6 +78,13 @@ internal sealed class TrayContext : ApplicationContext
             Visible = true,
             Text = "SonarKnob",
             ContextMenuStrip = menu,
+        };
+
+        _tray.DoubleClick += (_, _) => OpenSettings();
+        _tray.MouseClick += (s, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+                OpenSettings();
         };
 
         _hook.OnVolumeKeyDown = HandleVolumeKey;
@@ -56,31 +97,78 @@ internal sealed class TrayContext : ApplicationContext
         try { _resolver.Resolve(DateTime.UtcNow); } catch { }
     }
 
+    private void OpenSettings()
+    {
+        if (_settingsForm != null && !_settingsForm.IsDisposed)
+        {
+            _settingsForm.BringToFront();
+            _settingsForm.Activate();
+            return;
+        }
+
+        _settingsForm = new SettingsForm(
+            _settings,
+            OnSettingsSaved,
+            OnTestOsd,
+            IsAutostartEnabled,
+            SetAutostart);
+
+        _settingsForm.FormClosed += (_, _) => _settingsForm = null;
+        _settingsForm.Show();
+    }
+
+    private void OnSettingsSaved(AppSettings newSettings)
+    {
+        _settings = newSettings;
+        _resolver.ManualDeviceId = _settings.ManualDeviceId;
+        _resolver.Invalidate();
+        _osd.UpdateSettings(_settings);
+        UpdateStatusText();
+    }
+
+    private void OnTestOsd()
+    {
+        MMDevice? device = _resolver.Resolve(DateTime.UtcNow);
+        string name = device != null ? ShortName(device.FriendlyName) : "Realtek Audio";
+        float vol = device != null ? device.AudioEndpointVolume.MasterVolumeLevelScalar : 0.65f;
+        bool mute = device != null && device.AudioEndpointVolume.Mute;
+        _osd.ShowVolume(name, vol, mute);
+    }
+
     /// <summary>Returns true if we changed Sonar's output device (=> swallow the key).</summary>
     private bool HandleVolumeKey(int vk)
     {
-        MMDevice? device = _resolver.Resolve(DateTime.UtcNow);
-        if (device == null)
-            return false; // No Sonar output found -> let the key work normally.
-
-        AudioEndpointVolume volume = device.AudioEndpointVolume;
-        switch (vk)
+        try
         {
-            case KeyboardHook.VK_VOLUME_UP:
-                SetScalar(volume, volume.MasterVolumeLevelScalar + StepAmount);
-                break;
-            case KeyboardHook.VK_VOLUME_DOWN:
-                SetScalar(volume, volume.MasterVolumeLevelScalar - StepAmount);
-                break;
-            case KeyboardHook.VK_VOLUME_MUTE:
-                volume.Mute = !volume.Mute;
-                break;
-            default:
-                return false;
-        }
+            MMDevice? device = _resolver.Resolve(DateTime.UtcNow);
+            if (device == null)
+                return false; // No Sonar output found -> let the key work normally.
 
-        _osd.ShowVolume(ShortName(device.FriendlyName), volume.MasterVolumeLevelScalar, volume.Mute);
-        return true;
+            float stepAmount = Math.Clamp(_settings.StepPercent / 100f, 0.01f, 0.20f);
+            AudioEndpointVolume volume = device.AudioEndpointVolume;
+            switch (vk)
+            {
+                case KeyboardHook.VK_VOLUME_UP:
+                    SetScalar(volume, volume.MasterVolumeLevelScalar + stepAmount);
+                    break;
+                case KeyboardHook.VK_VOLUME_DOWN:
+                    SetScalar(volume, volume.MasterVolumeLevelScalar - stepAmount);
+                    break;
+                case KeyboardHook.VK_VOLUME_MUTE:
+                    volume.Mute = !volume.Mute;
+                    break;
+                default:
+                    return false;
+            }
+
+            _osd.ShowVolume(ShortName(device.FriendlyName), volume.MasterVolumeLevelScalar, volume.Mute);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            try { File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "debug.log"), ex.ToString()); } catch { }
+            return false;
+        }
     }
 
     private static void SetScalar(AudioEndpointVolume volume, float target)
@@ -101,7 +189,7 @@ internal sealed class TrayContext : ApplicationContext
 
         if (active != null)
         {
-            _statusItem.Text = "Sonar output: " + ShortName(active.FriendlyName);
+            _statusItem.Text = (!string.IsNullOrWhiteSpace(_settings.ManualDeviceId) ? "Manual output: " : "Sonar output: ") + ShortName(active.FriendlyName);
             return;
         }
 
@@ -111,8 +199,8 @@ internal sealed class TrayContext : ApplicationContext
         catch { configured = null; }
 
         _statusItem.Text = configured == null
-            ? "Sonar output: not detected"
-            : $"Sonar output: {ShortName(configured.Value.Name)} (offline)";
+            ? "Output: not detected"
+            : $"Output: {ShortName(configured.Value.Name)} (offline)";
     }
 
     /// <summary>"Наушники (2- WH-1000XM5)" -> "Наушники".</summary>
@@ -157,6 +245,7 @@ internal sealed class TrayContext : ApplicationContext
             _hook.Dispose();
             _resolver.Dispose();
             _osd.Dispose();
+            _settingsForm?.Dispose();
             _tray.Visible = false;
             _tray.Dispose();
         }

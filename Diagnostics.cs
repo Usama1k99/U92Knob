@@ -109,7 +109,7 @@ internal static class Diagnostics
         sb.AppendLine(new string('-', 72));
 
         string? configId = new SonarConfigReader().ReadOutputEndpointId();
-        sb.AppendLine($"Sonar config (LAST_SELECTED_GAME): {configId ?? "<unreadable>"}");
+        sb.AppendLine($"Sonar config (active output): {configId ?? "<unreadable>"}");
         if (configId != null)
         {
             try

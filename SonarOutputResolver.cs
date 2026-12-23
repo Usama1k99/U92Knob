@@ -37,16 +37,29 @@ internal sealed class SonarOutputResolver : IDisposable
     private string? _configEndpointId;
     private DateTime _configReadAtUtc = DateTime.MinValue;
 
+    /// <summary>Optional manual device override id.</summary>
+    public string? ManualDeviceId { get; set; }
+
     /// <summary>Last successfully resolved endpoint, or null. Does not trigger a scan.</summary>
     public MMDevice? Current => _cached;
 
     /// <summary>
-    /// The active, controllable device Sonar outputs to (config first, session scan as
-    /// fallback), scanning at most once per TTL. Returns null when the configured
-    /// device is offline and no SteelSeries render session is found.
+    /// The active, controllable device Sonar outputs to (manual override first, config second,
+    /// session scan as fallback), scanning at most once per TTL.
     /// </summary>
     public MMDevice? Resolve(DateTime nowUtc)
     {
+        if (!string.IsNullOrWhiteSpace(ManualDeviceId))
+        {
+            try
+            {
+                MMDevice manualDev = _enumerator.GetDevice(ManualDeviceId);
+                if (manualDev.State == DeviceState.Active)
+                    return manualDev;
+            }
+            catch { }
+        }
+
         if (_cached != null && (nowUtc - _cachedAtUtc) < _deviceTtl)
         {
             try { if (_cached.State == DeviceState.Active) return _cached; }
@@ -74,6 +87,16 @@ internal sealed class SonarOutputResolver : IDisposable
     /// </summary>
     public (string Name, bool Active)? DescribeConfiguredDevice(DateTime nowUtc)
     {
+        if (!string.IsNullOrWhiteSpace(ManualDeviceId))
+        {
+            try
+            {
+                MMDevice dev = _enumerator.GetDevice(ManualDeviceId);
+                return (dev.FriendlyName, dev.State == DeviceState.Active);
+            }
+            catch { }
+        }
+
         string? id = GetConfigEndpointId(nowUtc);
         if (id == null)
             return null;

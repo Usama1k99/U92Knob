@@ -6,10 +6,11 @@ namespace SonarKnob;
 /// Reads SteelSeries Sonar's persisted configuration to learn the physical output
 /// endpoint it is set to render to. Sonar stores this in a SQLite database at
 /// <c>%ProgramData%\SteelSeries\GG\apps\sonar\db\database.db</c>, table
-/// <c>key_value</c>. The key <c>LAST_SELECTED_GAME</c> holds a Windows endpoint id
-/// like <c>{0.0.0.00000000}.{guid}</c>; with "link all" rendering enabled every
-/// channel shares that device. Reading the config means we know the target device
-/// even when it is offline (e.g. Bluetooth headphones in standby).
+/// <c>key_value</c>.
+/// Supports:
+/// - Stream Mode: uses MONITORING_STREAM_MODE_DEVICE_ID (monitoring/headphone device)
+///   or STREAMING_STREAM_MODE_DEVICE_ID
+/// - Classic Mode: uses LAST_SELECTED_GAME (or other channel fallbacks)
 /// </summary>
 internal sealed class SonarConfigReader
 {
@@ -17,14 +18,14 @@ internal sealed class SonarConfigReader
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "SteelSeries", "GG", "apps", "sonar", "db", "database.db");
 
-    // The render channels are linked to one device; GAME is the representative one.
-    private const string OutputKey = "LAST_SELECTED_GAME";
+    private const string ModeKey = "MODE";
+    private const string StreamMonitoringKey = "MONITORING_STREAM_MODE_DEVICE_ID";
+    private const string StreamingKey = "STREAMING_STREAM_MODE_DEVICE_ID";
+    private const string ClassicGameKey = "LAST_SELECTED_GAME";
+    private const string ClassicMediaKey = "LAST_SELECTED_MEDIA";
+    private const string ClassicChatKey = "LAST_SELECTED_CHAT_RENDER";
+    private const string ClassicAuxKey = "LAST_SELECTED_AUX";
 
-    /// <summary>
-    /// Windows endpoint id of Sonar's configured output device, or null if the DB is
-    /// missing, momentarily locked, or the key is absent. The DB is opened read-only,
-    /// which coexists with the running GG client.
-    /// </summary>
     public string? ReadOutputEndpointId()
     {
         if (!File.Exists(DbPath))
@@ -41,16 +42,46 @@ internal sealed class SonarConfigReader
             using var connection = new SqliteConnection(builder.ToString());
             connection.Open();
 
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = "SELECT value FROM key_value WHERE key = $key LIMIT 1";
-            cmd.Parameters.AddWithValue("$key", OutputKey);
+            string? mode = GetValue(connection, ModeKey);
+            if (string.Equals(mode, "Stream", StringComparison.OrdinalIgnoreCase))
+            {
+                // In Streamer mode, the user's headphones/speakers are the Monitoring device.
+                string? monitoringId = GetValue(connection, StreamMonitoringKey);
+                if (!string.IsNullOrWhiteSpace(monitoringId))
+                    return monitoringId;
 
-            string? value = cmd.ExecuteScalar() as string;
-            return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                string? streamingId = GetValue(connection, StreamingKey);
+                if (!string.IsNullOrWhiteSpace(streamingId))
+                    return streamingId;
+            }
+
+            // Classic mode or fallback
+            string? gameId = GetValue(connection, ClassicGameKey);
+            if (!string.IsNullOrWhiteSpace(gameId))
+                return gameId;
+
+            foreach (string fallbackKey in new[] { ClassicMediaKey, ClassicChatKey, ClassicAuxKey })
+            {
+                string? fallbackId = GetValue(connection, fallbackKey);
+                if (!string.IsNullOrWhiteSpace(fallbackId))
+                    return fallbackId;
+            }
+
+            return null;
         }
         catch
         {
             return null; // locked / schema change / IO error -> caller falls back
         }
+    }
+
+    private static string? GetValue(SqliteConnection connection, string key)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT value FROM key_value WHERE key = $key LIMIT 1";
+        cmd.Parameters.AddWithValue("$key", key);
+
+        string? value = cmd.ExecuteScalar() as string;
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 }
