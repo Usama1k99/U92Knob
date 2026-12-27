@@ -7,6 +7,7 @@ use crate::{
     audio::Audio,
     autostart,
     gfx::*,
+    monitors::{self, Monitor},
     overlay,
     settings::{GameMode, Position, Press, Settings},
     tray, worker,
@@ -31,6 +32,9 @@ pub const CLASS: PCWSTR = w!("U92KnobSettings");
 const W: f32 = 720.0;
 const H: f32 = 620.0;
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
+/// `wParam` of `WM_APP`: which menu to open.
+const PICK_DEVICE: usize = 0;
+const PICK_MONITOR: usize = 1;
 const UPSTREAM: PCWSTR = w!("https://github.com/hartmanfrost/SonarKnob");
 
 /// The knob's sweep, in degrees clockwise from "right".
@@ -96,6 +100,7 @@ struct App {
     settings: Settings,
     audio: Audio,
     autostart: bool,
+    monitors: Vec<Monitor>,
     input: Input,
     /// Widget being pressed, and widget with keyboard focus.
     active: Option<u32>,
@@ -166,6 +171,7 @@ pub fn run() -> Result<()> {
             window,
             pal: Palette::new(),
             autostart: autostart::enabled(),
+            monitors: monitors::list(),
             input: Input { mouse: (-1.0, -1.0), ..Default::default() },
             active: None, focus: None, show_focus: false,
             order: Vec::new(), anim: HashMap::new(), moving: false,
@@ -308,13 +314,31 @@ impl App {
         out
     }
 
-    /// A drawing of the screen with the six places the overlay can go.
-    fn screen(&mut self, id: u32, r: Rect, picked: Position, game: bool, enabled: bool) -> Option<Position> {
+    /// A button that opens a menu below it.
+    fn dropdown(&mut self, id: u32, r: Rect, label: &str, pad: f32, menu: usize) {
+        let u = self.interact(id, r);
+        let h = self.anim(id + 5000, u.hover as u8 as f32);
+        let p = &self.pal;
+        self.c.fill(r, 7.0, mix(p.control, p.hover, h));
+        self.c.text(label, &self.fonts.body, Rect::new(r.x + pad, r.y, r.w - pad - 28.0, r.h), Align::Left, p.text);
+        let (cx, cy) = (r.x + r.w - pad - 6.0, r.y + r.h / 2.0);
+        self.c.line((cx - 4.0, cy - 2.0), (cx, cy + 2.0), p.dim, 1.5);
+        self.c.line((cx, cy + 2.0), (cx + 4.0, cy - 2.0), p.dim, 1.5);
+        self.focus_ring(id, r, 7.0);
+        if u.clicked {
+            unsafe { let _ = PostMessageW(Some(self.hwnd), WM_APP, WPARAM(menu), LPARAM(0)); }
+        }
+    }
+
+    /// A drawing of the screen with the six places the overlay can go. `game` draws the in-game
+    /// pill, `taskbar` a screen that no game covers.
+    fn screen(&mut self, id: u32, r: Rect, picked: Position, game: bool, taskbar: bool, enabled: bool) -> Option<Position> {
         let p = &self.pal;
         self.c.fill(r, 8.0, if p.light { rgb(0xDFE3E8) } else { rgb(0x15171A) });
         self.c.border(r, 8.0, p.line, 1.0);
-        let taskbar = if game { 0.0 } else { 13.0 };
-        if game {
+        let covered = !taskbar;
+        let taskbar = if covered { 0.0 } else { 13.0 };
+        if covered {
             // A crosshair, so the screen reads as a game.
             let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
             let ink = Color { a: 0.4, ..p.text };
@@ -462,23 +486,12 @@ impl App {
         self.c.text(&adapter, &self.fonts.body, Rect::new(x, 66.0, 370.0, 20.0), Align::Left, p.dim);
 
         let button = Rect::new(x, 104.0, 300.0, 34.0);
-        let u = self.interact(10, button);
-        let h = self.anim(5010, u.hover as u8 as f32);
-        let p = &self.pal;
-        self.c.fill(button, 7.0, mix(p.control, p.hover, h));
         let choice = match &self.settings.device_id {
             None => "Automatic: follow Sonar".to_owned(),
             Some(id) if self.audio.current().is_some_and(|d| d.id == *id) => format!("Always {name}"),
             Some(_) => "Chosen device is offline, following Sonar".to_owned(),
         };
-        self.c.text(&choice, &self.fonts.body, Rect::new(button.x + 12.0, button.y, button.w - 40.0, button.h), Align::Left, p.text);
-        let (cx, cy) = (button.x + button.w - 18.0, button.y + 17.0);
-        self.c.line((cx - 4.0, cy - 2.0), (cx, cy + 2.0), p.dim, 1.5);
-        self.c.line((cx, cy + 2.0), (cx + 4.0, cy - 2.0), p.dim, 1.5);
-        self.focus_ring(10, button, 7.0);
-        if u.clicked {
-            unsafe { let _ = PostMessageW(Some(self.hwnd), WM_APP, WPARAM(0), LPARAM(0)); }
-        }
+        self.dropdown(10, button, &choice, 12.0, PICK_DEVICE);
 
         // Level and mute.
         let number = format!("{}", (self.level * 100.0).round() as i32);
@@ -506,7 +519,7 @@ impl App {
             self.settings.show_overlay ^= true;
         }
         let on = self.settings.show_overlay;
-        if let Some(p) = self.screen(30, Rect::new(x, r.y + 90.0, r.w - 36.0, 120.0), self.settings.position, false, on) {
+        if let Some(p) = self.screen(30, Rect::new(x, r.y + 90.0, r.w - 36.0, 120.0), self.settings.position, false, true, on) {
             self.settings.position = p;
             *preview = Some(false);
         }
@@ -521,7 +534,16 @@ impl App {
     fn game_card(&mut self, r: Rect, preview: &mut Option<bool>) {
         self.card(r);
         let x = r.x + 18.0;
-        self.c.text("In borderless games", &self.fonts.heading, Rect::new(x, r.y + 14.0, 250.0, 24.0), Align::Left, self.pal.text);
+        // On another screen the overlay is visible in every fullscreen game, not only borderless ones.
+        let chosen = self.settings.game_monitor.as_ref().filter(|_| self.monitors.len() > 1);
+        let other = chosen.and_then(|id| self.monitors.iter().find(|m| m.id == *id)).map(|m| m.name.clone());
+        let elsewhere = other.is_some();
+        if self.monitors.len() > 1 && self.settings.game_mode != GameMode::Off {
+            let label = other.unwrap_or_else(|| if chosen.is_some() { "Not connected" } else { "Game's screen" }.into());
+            self.dropdown(48, Rect::new(r.x + r.w - 160.0, r.y + 12.0, 142.0, 28.0), &label, 10.0, PICK_MONITOR);
+        }
+        let title = if elsewhere { "In fullscreen games" } else { "In borderless games" };
+        self.c.text(title, &self.fonts.heading, Rect::new(x, r.y + 14.0, 146.0, 24.0), Align::Left, self.pal.text);
         let modes = [GameMode::Compact, GameMode::Full, GameMode::Off];
         let picked = modes.iter().position(|m| *m == self.settings.game_mode).unwrap_or(0);
         if let Some(i) = self.segments(40, Rect::new(x, r.y + 48.0, r.w - 36.0, 32.0), &["Compact", "Full size", "Off"], picked) {
@@ -529,14 +551,15 @@ impl App {
             *preview = (modes[i] != GameMode::Off).then_some(true);
         }
         let on = self.settings.game_mode != GameMode::Off;
-        if let Some(p) = self.screen(50, Rect::new(x, r.y + 90.0, r.w - 36.0, 120.0), self.settings.game_position, true, on) {
+        if let Some(p) = self.screen(50, Rect::new(x, r.y + 90.0, r.w - 36.0, 120.0), self.settings.game_position, true, elsewhere, on) {
             self.settings.game_position = p;
             *preview = Some(true);
         }
-        // Not an option: Windows never shows overlays there, so say so instead of offering one.
+        // Windows never shows overlays over such a game, so say so instead of offering an option.
         let mid = r.y + 239.0;
         self.label("Exclusive fullscreen", x, mid, 140.0);
-        self.c.text("Knob works, no overlay", &self.fonts.small, Rect::new(x + 140.0, mid - 10.0, r.w - 176.0, 20.0), Align::Right, self.pal.dim);
+        let note = if elsewhere && on { "Knob and overlay work" } else { "Knob works, no overlay" };
+        self.c.text(note, &self.fonts.small, Rect::new(x + 140.0, mid - 10.0, r.w - 176.0, 20.0), Align::Right, self.pal.dim);
     }
 
     fn behaviour_card(&mut self, r: Rect) {
@@ -661,6 +684,34 @@ unsafe fn pick_device(hwnd: HWND) {
     }
 }
 
+/// Chooses the screen for the in-game overlay, then shows the overlay there.
+unsafe fn pick_monitor(hwnd: HWND) {
+    let Some((list, chosen)) = with(|a| (a.monitors.clone(), a.settings.game_monitor.clone())) else { return };
+    let Ok(menu) = CreatePopupMenu() else { return };
+    let check = |on: bool| MF_STRING | if on { MF_CHECKED } else { MF_UNCHECKED };
+    let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Show the in-game overlay on"));
+    let _ = AppendMenuW(menu, check(chosen.is_none()), 1, w!("The screen the game is on"));
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    for (i, m) in list.iter().enumerate() {
+        let label = format!("{}{}", m.name.replace('&', "&&"), if m.primary { " (main display)" } else { "" });
+        let _ = AppendMenuW(menu, check(chosen.as_ref() == Some(&m.id)), i + 2, &HSTRING::from(label));
+    }
+    let k = GetDpiForWindow(hwnd) as f32 / 96.0;
+    let mut p = POINT { x: (536.0 * k) as i32, y: (220.0 * k) as i32 };
+    let _ = ClientToScreen(hwnd, &mut p);
+    let picked = TrackPopupMenu(menu, TPM_RETURNCMD, p.x, p.y, None, hwnd, None).0 as usize;
+    let _ = DestroyMenu(menu);
+    if picked > 0 {
+        with(|a| {
+            a.settings.game_monitor = list.get(picked.wrapping_sub(2)).map(|m| m.id.clone());
+            a.settings.save();
+            a.tell(worker::WM_RELOAD, 0);
+            a.tell(worker::WM_PREVIEW, 1);
+            a.redraw();
+        });
+    }
+}
+
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
@@ -694,7 +745,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     with(|a| { a.input.key = Some(if back { VK_BACK } else { key }); a.redraw() });
                 }
             }
+            WM_APP if wp.0 == PICK_MONITOR => pick_monitor(hwnd),
             WM_APP => pick_device(hwnd),
+            WM_DISPLAYCHANGE => { with(|a| { a.monitors = monitors::list(); a.redraw() }); }
             worker::WM_DEVICES => { with(|a| { a.audio.refresh(); a.redraw() }); }
             WM_SETTINGCHANGE => { with(|a| { a.theme(); a.redraw() }); }
             WM_DPICHANGED => {

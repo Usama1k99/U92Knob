@@ -7,10 +7,12 @@
 //! Any other topmost window makes DXGI end exclusive fullscreen and drops the player on the
 //! desktop, even with `WS_EX_NOACTIVATE`. In exclusive fullscreen Windows does not display a
 //! click-through window, but the game stays untouched; in borderless mode it is visible.
+//! On another screen it is visible either way, and it stays click-through there too.
 
 use crate::{
     fullscreen::Fullscreen,
     gfx::*,
+    monitors,
     settings::{GameMode, Position, Settings},
 };
 use std::{ptr::null_mut, time::{Duration, Instant}};
@@ -69,10 +71,10 @@ impl Style {
 struct Place {
     style: Style,
     position: Position,
-    /// Area the panel lives in, in pixels: the work area, or the whole screen in games.
+    /// Area the panel lives in, in pixels: the work area, or the whole screen the game covers.
     area: (i32, i32, i32, i32),
     dpi: u32,
-    /// Over a fullscreen app: the window must let every click through.
+    /// While a fullscreen app is in front: the window must let every click through.
     in_game: bool,
 }
 
@@ -247,13 +249,18 @@ impl Overlay {
     pub fn show(&mut self, s: &Settings, game: Option<&Fullscreen>, name: &str, level: f32, muted: bool) {
         let place = match game {
             Some(_) if s.game_mode == GameMode::Off => None,
-            Some(g) => Some(Place {
-                style: if s.game_mode == GameMode::Compact { Style::Compact } else { Style::Desktop { name: s.show_device_name } },
-                position: s.game_position,
-                area: tuple(g.monitor),
-                dpi: g.dpi,
-                in_game: true,
-            }),
+            Some(g) => {
+                // A screen that is off or unplugged falls back to the game's.
+                let other = s.game_monitor.as_deref().and_then(monitors::find).filter(|m| m.bounds != g.monitor);
+                let (area, dpi) = other.map_or((g.monitor, g.dpi), |m| (m.work, m.dpi));
+                Some(Place {
+                    style: if s.game_mode == GameMode::Compact { Style::Compact } else { Style::Desktop { name: s.show_device_name } },
+                    position: s.game_position,
+                    area: tuple(area),
+                    dpi,
+                    in_game: true,
+                })
+            }
             None if !s.show_overlay => None,
             None => {
                 // Like Windows, always the primary screen.
@@ -304,17 +311,19 @@ impl Overlay {
         // Distance from the panel to the screen edge or taskbar.
         let gap = if p.style == Style::Compact { 8.0 } else { 12.0 };
         let (al, at, ar, ab) = p.area;
-        let (ww, wh) = (((w + 2.0 * SHADOW) * k).ceil() as i32, ((h + SHADOW + gap) * k).ceil() as i32);
-        let edge = ((gap - SHADOW) * k).round() as i32;
-        let x = match p.position.column() {
-            0 => al + edge,
+        // In a corner the shadow is cut at the screen edge, or it would fall on the next screen.
+        let column = p.position.column();
+        let side = if column == 1 { SHADOW } else { gap };
+        let (ww, wh) = (((w + SHADOW + side) * k).ceil() as i32, ((h + SHADOW + gap) * k).ceil() as i32);
+        let x = match column {
+            0 => al,
             1 => al + (ar - al - ww) / 2,
-            _ => ar - ww - edge,
+            _ => ar - ww,
         };
         // The window ends exactly at the taskbar or screen edge, so the panel slides out from behind it.
         let (y, py) = if p.position.is_top() { (at, gap) } else { (ab - wh, SHADOW) };
         self.origin = POINT { x, y };
-        self.panel = Rect::new(SHADOW, py, w, h);
+        self.panel = Rect::new(if column == 0 { gap } else { SHADOW }, py, w, h);
         self.surface = Some(Surface::new(ww, wh)?);
         self.place = Some(p);
         // Set before the window is ever shown over a game; see the module docs.

@@ -69,6 +69,8 @@ pub struct Settings {
     pub device_id: Option<String>,
     pub game_mode: GameMode,
     pub game_position: Position,
+    /// Screen for the in-game overlay, a `Monitor::id`. `None` is the screen the game is on.
+    pub game_monitor: Option<String>,
 }
 
 impl Default for Settings {
@@ -83,6 +85,7 @@ impl Default for Settings {
             device_id: None,
             game_mode: GameMode::Compact,
             game_position: Position::BottomCenter,
+            game_monitor: None,
         }
     }
 }

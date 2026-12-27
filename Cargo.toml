@@ -1,6 +1,6 @@
 [package]
 name = "u92knob"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 description = "Makes the keyboard volume knob control the real output device behind SteelSeries Sonar, with a Windows 11 style overlay that is safe in fullscreen games."
 license = "MIT"
@@ -21,6 +21,7 @@ windows-numerics = "0.3"
 version = "0.62"
 features = [
   "Foundation_Numerics",
+  "Win32_Devices_Display",
   "Win32_Devices_FunctionDiscovery",
   "Win32_Foundation",
   "Win32_Graphics_Direct2D",

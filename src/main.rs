@@ -6,6 +6,7 @@ mod autostart;
 mod fullscreen;
 mod gfx;
 mod hook;
+mod monitors;
 mod overlay;
 mod settings;
 mod settings_ui;

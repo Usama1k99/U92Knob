@@ -25,6 +25,7 @@ The file is not code-signed, so Windows may show "Windows protected your PC" the
 - **Press to mute, or to play and pause.** Choose what pressing the knob does. Play/pause works with whatever Windows is playing: Spotify, a browser, a video player.
 - **Looks and moves like the Windows 11 flyout.** Position, size, timing and curves were measured from the real one. It runs at your screen's refresh rate.
 - **Small in games.** Over a borderless game it becomes a slim pill close to the screen edge. Choose any corner or centre edge, use the full-size overlay, or turn it off.
+- **On your other monitor, if you like.** With two or more screens you can send the in-game overlay to any of them. It then shows even in exclusive fullscreen.
 - **Follows Sonar.** Change Sonar's output device and the knob follows. Streamer mode is supported. With Sonar off, it controls the Windows default device.
 - **Light.** One 0.6 MB file, about 22 MB of memory, and no CPU use while idle.
 
@@ -32,12 +33,12 @@ The file is not code-signed, so Windows may show "Windows protected your PC" the
 
 ## Games
 
-| Display mode | Knob | Overlay |
-|---|---|---|
-| Borderless, windowed fullscreen | Works | Visible |
-| Exclusive fullscreen | Works | Not visible |
+| Display mode | Knob | Overlay on the game's screen | Overlay on another screen |
+|---|---|---|---|
+| Borderless, windowed fullscreen | Works | Visible | Visible |
+| Exclusive fullscreen | Works | Not visible | Visible |
 
-In exclusive fullscreen, Windows either hides another program's window or ends the game's fullscreen mode, which drops you on the desktop. U92Knob always takes the first option, so the game is never interrupted. To see the overlay, set the game to borderless.
+In exclusive fullscreen, Windows either hides another program's window or ends the game's fullscreen mode, which drops you on the desktop. U92Knob always takes the first option, so the game is never interrupted. To see the overlay, set the game to borderless, or pick another monitor for it: the list next to **In borderless games** in the settings appears when more than one screen is connected. If the chosen screen is not connected, the overlay goes back to the game's screen.
 
 U92Knob does not inject anything into games.
 
