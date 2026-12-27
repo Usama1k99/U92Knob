@@ -555,11 +555,15 @@ impl App {
             self.settings.game_position = p;
             *preview = Some(true);
         }
-        // Windows never shows overlays over such a game, so say so instead of offering an option.
+        // Windows never shows overlays over such a game, only on another screen.
         let mid = r.y + 239.0;
         self.label("Exclusive fullscreen", x, mid, 140.0);
-        let note = if elsewhere && on { "Knob and overlay work" } else { "Knob works, no overlay" };
-        self.c.text(note, &self.fonts.small, Rect::new(x + 140.0, mid - 10.0, r.w - 176.0, 20.0), Align::Right, self.pal.dim);
+        let note = match (on, elsewhere) {
+            (true, true) => "Knob and overlay work",
+            (true, false) if self.monitors.len() > 1 => "Pick another screen to see it",
+            _ => "Knob works, no overlay",
+        };
+        self.c.text(note, &self.fonts.small, Rect::new(x + 118.0, mid - 10.0, r.w - 154.0, 20.0), Align::Right, self.pal.dim);
     }
 
     fn behaviour_card(&mut self, r: Rect) {
