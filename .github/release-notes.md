@@ -6,7 +6,7 @@ It appears in the system tray. Click the icon for settings, where you can also t
 
 | | |
 |---|---|
-| Memory | About 25 MB, of which only 4 MB is its own. The rest is Windows components shared with other apps. |
+| Memory | 25 to 30 MB, of which only about 4 MB is its own. The rest is Windows components shared with other apps. |
 | CPU while you are not using the knob | None. It sleeps until a key is pressed. |
 | CPU while the overlay is on screen | Under 2% of one core, at 144 frames per second |
 | Size | One @SIZE@ MB file |

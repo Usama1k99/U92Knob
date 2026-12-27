@@ -27,7 +27,7 @@ The file is not code-signed, so Windows may show "Windows protected your PC" the
 - **Small in games.** Over a borderless game it becomes a slim pill close to the screen edge. Choose any corner or centre edge, use the full-size overlay, or turn it off.
 - **On your other monitor, if you like.** With two or more screens you can send the in-game overlay to any of them. It then shows even in exclusive fullscreen.
 - **Follows Sonar.** Change Sonar's output device and the knob follows. Streamer mode is supported. With Sonar off, it controls the Windows default device.
-- **Light.** One 0.6 MB file, about 25 MB of memory (only 4 MB of it its own), and no CPU use while idle.
+- **Light.** One 0.6 MB file, 25 to 30 MB of memory (only about 4 MB of it its own), and no CPU use while idle.
 
 ![Settings window](assets/settings.png)
 
