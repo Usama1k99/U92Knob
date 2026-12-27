@@ -10,7 +10,7 @@ use crate::{
     monitors::{self, Monitor},
     overlay,
     settings::{GameMode, Position, Press, Settings},
-    tray, worker,
+    worker,
 };
 use std::{cell::RefCell, collections::HashMap, time::Instant};
 use windows::{
@@ -32,9 +32,12 @@ pub const CLASS: PCWSTR = w!("U92KnobSettings");
 const W: f32 = 720.0;
 const H: f32 = 620.0;
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
-/// `wParam` of `WM_APP`: which menu to open.
-const PICK_DEVICE: usize = 0;
-const PICK_MONITOR: usize = 1;
+/// Timers: reading the volume, and looking at the screens again after one came or went.
+const POLL: usize = 1;
+const SCREENS: usize = 2;
+/// Height of a drop-down row, and the space around the rows.
+const ROW: f32 = 44.0;
+const PAD: f32 = 5.0;
 const UPSTREAM: PCWSTR = w!("https://github.com/hartmanfrost/SonarKnob");
 
 /// The knob's sweep, in degrees clockwise from "right".
@@ -91,6 +94,37 @@ struct Use {
     nudge: i32,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum List {
+    Devices,
+    Monitors,
+}
+
+struct Item {
+    name: String,
+    detail: String,
+    /// Device or monitor id; `None` for the automatic choice.
+    id: Option<String>,
+}
+
+/// The open drop-down list.
+struct Menu {
+    list: List,
+    items: Vec<Item>,
+    picked: Option<usize>,
+    /// Row under the mouse or the arrow keys.
+    hot: Option<usize>,
+    r: Rect,
+    scroll: f32,
+    scroll_to: f32,
+    /// 0 = invisible, 1 = fully open.
+    shown: f32,
+    closing: bool,
+    /// The mouse went down on the list, so letting go picks a row.
+    armed: bool,
+    mouse: (f32, f32),
+}
+
 struct App {
     hwnd: HWND,
     window: ID2D1HwndRenderTarget,
@@ -101,6 +135,7 @@ struct App {
     audio: Audio,
     autostart: bool,
     monitors: Vec<Monitor>,
+    menu: Option<Menu>,
     input: Input,
     /// Widget being pressed, and widget with keyboard focus.
     active: Option<u32>,
@@ -142,7 +177,6 @@ pub fn run() -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let module = GetModuleHandleW(None)?;
-        tray::dark_menus();
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: module.into(),
@@ -172,6 +206,7 @@ pub fn run() -> Result<()> {
             pal: Palette::new(),
             autostart: autostart::enabled(),
             monitors: monitors::list(),
+            menu: None,
             input: Input { mouse: (-1.0, -1.0), ..Default::default() },
             active: None, focus: None, show_focus: false,
             order: Vec::new(), anim: HashMap::new(), moving: false,
@@ -182,7 +217,7 @@ pub fn run() -> Result<()> {
         app.theme();
         app.audio.watch(hwnd, worker::WM_DEVICES);
         APP.set(Some(app));
-        SetTimer(Some(hwnd), 1, 120, None);
+        SetTimer(Some(hwnd), POLL, 120, None);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
 
@@ -314,19 +349,160 @@ impl App {
         out
     }
 
-    /// A button that opens a menu below it.
-    fn dropdown(&mut self, id: u32, r: Rect, label: &str, pad: f32, menu: usize) {
+    /// A button that opens a list below it.
+    fn dropdown(&mut self, id: u32, r: Rect, label: &str, pad: f32, list: List) {
         let u = self.interact(id, r);
-        let h = self.anim(id + 5000, u.hover as u8 as f32);
+        let open = self.menu.as_ref().is_some_and(|m| m.list == list && !m.closing);
+        let h = self.anim(id + 5000, (u.hover || open) as u8 as f32);
+        // The arrow turns over while the list is open.
+        let d = 2.0 - 4.0 * self.anim(id + 6000, open as u8 as f32);
         let p = &self.pal;
         self.c.fill(r, 7.0, mix(p.control, p.hover, h));
         self.c.text(label, &self.fonts.body, Rect::new(r.x + pad, r.y, r.w - pad - 28.0, r.h), Align::Left, p.text);
         let (cx, cy) = (r.x + r.w - pad - 6.0, r.y + r.h / 2.0);
-        self.c.line((cx - 4.0, cy - 2.0), (cx, cy + 2.0), p.dim, 1.5);
-        self.c.line((cx, cy + 2.0), (cx + 4.0, cy - 2.0), p.dim, 1.5);
+        self.c.line((cx - 4.0, cy - d), (cx, cy + d), p.dim, 1.5);
+        self.c.line((cx, cy + d), (cx + 4.0, cy - d), p.dim, 1.5);
         self.focus_ring(id, r, 7.0);
         if u.clicked {
-            unsafe { let _ = PostMessageW(Some(self.hwnd), WM_APP, WPARAM(menu), LPARAM(0)); }
+            self.open(list, r);
+        }
+    }
+
+    fn open(&mut self, list: List, below: Rect) {
+        let auto = |name: &str, detail: &str| Item { name: name.into(), detail: detail.into(), id: None };
+        let (items, chosen, w) = match list {
+            List::Devices => {
+                let devices = self.audio.list().into_iter().map(|d| Item { name: d.name, detail: d.adapter, id: Some(d.id) });
+                (std::iter::once(auto("Automatic", "Follow Sonar")).chain(devices).collect::<Vec<_>>(), &self.settings.device_id, below.w)
+            }
+            List::Monitors => {
+                let screens = self.monitors.iter().map(|m| {
+                    let size = format!("{} \u{d7} {}", m.bounds.right - m.bounds.left, m.bounds.bottom - m.bounds.top);
+                    Item { name: m.name.clone(), detail: if m.primary { format!("Main display, {size}") } else { size }, id: Some(m.id.clone()) }
+                });
+                (std::iter::once(auto("Game's screen", "The screen the game is on")).chain(screens).collect(), &self.settings.game_monitor, 220.0)
+            }
+        };
+        let picked = items.iter().position(|i| i.id == *chosen);
+        let y = below.y + below.h + 4.0;
+        let h = (items.len() as f32 * ROW + 2.0 * PAD).min(H - 8.0 - y);
+        let r = Rect::new(below.x + below.w - w, y, w, h);
+        self.menu = Some(Menu { list, items, picked, hot: picked, r, scroll: 0.0, scroll_to: 0.0, shown: 0.0, closing: false, armed: false, mouse: self.input.mouse });
+        self.moving = true;
+    }
+
+    /// Draws the open list over everything else. `live` = it gets this frame's input.
+    fn popup(&mut self, live: bool, preview: &mut Option<bool>) {
+        let Some(mut m) = self.menu.take() else { return };
+        let last = m.items.len() - 1;
+        let max = (m.items.len() as f32 * ROW + 2.0 * PAD - m.r.h).max(0.0);
+        let mut pick = None;
+        if live {
+            let mouse = self.input.mouse;
+            let inside = m.r.contains(mouse);
+            let under = (((mouse.1 - m.r.y - PAD + m.scroll) / ROW).floor().max(0.0) as usize).min(last);
+            if self.input.wheel != 0 {
+                m.scroll_to = (m.scroll_to - self.input.wheel as f32 * ROW).clamp(0.0, max);
+            }
+            // Only a moving mouse takes over from the arrow keys.
+            if inside && (mouse != m.mouse || self.input.pressed) {
+                m.hot = Some(under);
+            }
+            m.mouse = mouse;
+            if self.input.pressed {
+                m.armed = inside;
+                m.closing = !inside;
+            }
+            if self.input.released && m.armed {
+                m.armed = false;
+                pick = inside.then_some(under);
+            }
+            // Taken here, so Tab does not also move the focus.
+            if let Some(key) = self.input.key.take() {
+                let to = match key {
+                    VK_DOWN => Some(m.hot.map_or(0, |h| (h + 1).min(last))),
+                    VK_UP => Some(m.hot.map_or(last, |h| h.saturating_sub(1))),
+                    VK_HOME => Some(0),
+                    VK_END => Some(last),
+                    _ => None,
+                };
+                match key {
+                    VK_RETURN | VK_SPACE => pick = m.hot,
+                    VK_ESCAPE | VK_TAB | VK_BACK => m.closing = true,
+                    _ => {}
+                }
+                if let Some(h) = to {
+                    m.hot = Some(h);
+                    let top = h as f32 * ROW;
+                    m.scroll_to = m.scroll_to.clamp((top + ROW + 2.0 * PAD - m.r.h).max(0.0), top).min(max);
+                }
+                self.moving = true;
+            }
+        }
+        if let Some(i) = pick {
+            m.closing = true;
+            m.picked = Some(i);
+            let id = m.items[i].id.clone();
+            match m.list {
+                List::Devices => {
+                    self.settings.device_id = id.clone();
+                    self.audio.set_manual(id);
+                }
+                List::Monitors => {
+                    self.settings.game_monitor = id;
+                    *preview = Some(true);
+                }
+            }
+        }
+
+        self.moving |= ease(&mut m.shown, !m.closing as u8 as f32, self.dt, if m.closing { 0.03 } else { 0.05 });
+        self.moving |= ease(&mut m.scroll, m.scroll_to, self.dt, 0.05);
+        if m.closing && m.shown == 0.0 {
+            return;
+        }
+        let p = &self.pal;
+        let r = m.r.offset(0.0, -8.0 * (1.0 - m.shown));
+        self.c.faded(m.shown, || {
+            for i in (1..=12).rev() {
+                self.c.fill(r.inflate(i as f32).offset(0.0, 4.0), 9.0 + i as f32, rgba(0, 0.022));
+            }
+            self.c.fill(r, 9.0, mix(p.card, p.control, 0.45));
+            self.c.border(r, 9.0, p.line, 1.0);
+        });
+        self.c.clipped(r.inflate(-1.0), m.shown, || {
+            for (i, item) in m.items.iter().enumerate() {
+                let row = Rect::new(r.x + PAD, r.y + PAD + i as f32 * ROW - m.scroll, r.w - 2.0 * PAD, ROW);
+                if m.hot == Some(i) {
+                    self.c.fill(row.inflate(-1.0), 6.0, p.hover);
+                }
+                if m.picked == Some(i) {
+                    self.c.fill(Rect::new(row.x + 3.0, row.y + 13.0, 3.0, ROW - 26.0), 1.5, p.accent);
+                }
+                let (x, w) = (row.x + 14.0, row.w - 24.0);
+                self.c.text(&item.name, &self.fonts.body, Rect::new(x, row.y + 4.0, w, 19.0), Align::Left, p.text);
+                self.c.text(&item.detail, &self.fonts.small, Rect::new(x, row.y + 22.0, w, 17.0), Align::Left, p.dim);
+            }
+            if max > 0.0 {
+                let track = r.h - 2.0 * PAD;
+                let thumb = track * r.h / (r.h + max);
+                self.c.fill(Rect::new(r.x + r.w - 5.0, r.y + PAD + (track - thumb) * m.scroll / max, 3.0, thumb), 1.5, p.dim);
+            }
+        });
+        self.menu = Some(m);
+    }
+
+    fn refresh_monitors(&mut self) {
+        self.monitors = monitors::list();
+        if self.menu.as_ref().is_some_and(|m| m.list == List::Monitors) {
+            self.close_menu();
+        }
+        self.redraw();
+    }
+
+    fn close_menu(&mut self) {
+        if let Some(m) = &mut self.menu {
+            m.closing = true;
+            self.redraw();
         }
     }
 
@@ -393,6 +569,9 @@ impl App {
         self.order.clear();
         let before = (self.settings.clone(), self.autostart);
         let mut preview = None;
+        // An open list gets the input; the controls under it see none.
+        let live = self.menu.as_ref().is_some_and(|m| !m.closing);
+        let held_back = live.then(|| std::mem::replace(&mut self.input, Input { mouse: (-1.0, -1.0), ..Default::default() }));
         unsafe {
             self.window.BeginDraw();
             self.window.Clear(Some(&self.pal.bg));
@@ -402,6 +581,10 @@ impl App {
         self.game_card(Rect::new(368.0, 176.0, 328.0, 268.0), &mut preview);
         self.behaviour_card(Rect::new(24.0, 460.0, 672.0, 112.0));
         self.footer();
+        if let Some(input) = held_back {
+            self.input = input;
+        }
+        self.popup(live, &mut preview);
         let lost = unsafe { self.window.EndDraw(None, None) }.is_err();
 
         if self.settings != before.0 {
@@ -491,7 +674,7 @@ impl App {
             Some(id) if self.audio.current().is_some_and(|d| d.id == *id) => format!("Always {name}"),
             Some(_) => "Chosen device is offline, following Sonar".to_owned(),
         };
-        self.dropdown(10, button, &choice, 12.0, PICK_DEVICE);
+        self.dropdown(10, button, &choice, 12.0, List::Devices);
 
         // Level and mute.
         let number = format!("{}", (self.level * 100.0).round() as i32);
@@ -540,7 +723,7 @@ impl App {
         let elsewhere = other.is_some();
         if self.monitors.len() > 1 && self.settings.game_mode != GameMode::Off {
             let label = other.unwrap_or_else(|| if chosen.is_some() { "Not connected" } else { "Game's screen" }.into());
-            self.dropdown(48, Rect::new(r.x + r.w - 160.0, r.y + 12.0, 142.0, 28.0), &label, 10.0, PICK_MONITOR);
+            self.dropdown(48, Rect::new(r.x + r.w - 160.0, r.y + 12.0, 142.0, 28.0), &label, 10.0, List::Monitors);
         }
         let title = if elsewhere { "In fullscreen games" } else { "In borderless games" };
         self.c.text(title, &self.fonts.heading, Rect::new(x, r.y + 14.0, 146.0, 24.0), Align::Left, self.pal.text);
@@ -551,18 +734,20 @@ impl App {
             *preview = (modes[i] != GameMode::Off).then_some(true);
         }
         let on = self.settings.game_mode != GameMode::Off;
-        if let Some(p) = self.screen(50, Rect::new(x, r.y + 90.0, r.w - 36.0, 120.0), self.settings.game_position, true, elsewhere, on) {
+        // The note below only appears when it matters; otherwise the drawing takes its place.
+        let limited = on && !elsewhere;
+        let grow = 1.0 - self.anim(49, limited as u8 as f32);
+        if let Some(p) = self.screen(50, Rect::new(x, r.y + 90.0, r.w - 36.0, 120.0 + 40.0 * grow), self.settings.game_position, true, elsewhere, on) {
             self.settings.game_position = p;
             *preview = Some(true);
         }
         // Windows never shows overlays over such a game, only on another screen.
+        if !limited {
+            return;
+        }
         let mid = r.y + 239.0;
         self.label("Exclusive fullscreen", x, mid, 140.0);
-        let note = match (on, elsewhere) {
-            (true, true) => "Knob and overlay work",
-            (true, false) if self.monitors.len() > 1 => "Pick another screen to see it",
-            _ => "Knob works, no overlay",
-        };
+        let note = if self.monitors.len() > 1 { "Pick another screen to see it" } else { "Knob works, no overlay" };
         self.c.text(note, &self.fonts.small, Rect::new(x + 118.0, mid - 10.0, r.w - 154.0, 20.0), Align::Right, self.pal.dim);
     }
 
@@ -659,63 +844,6 @@ impl App {
     }
 }
 
-/// The device list is a system menu: it handles keyboard, screen readers and long lists.
-unsafe fn pick_device(hwnd: HWND) {
-    let Some((devices, chosen)) = with(|a| {
-        let list: Vec<(String, String)> = a.audio.list().into_iter().map(|d| (d.id, format!("{} ({})", d.name, d.adapter))).collect();
-        (list, a.settings.device_id.clone())
-    }) else { return };
-    let Ok(menu) = CreatePopupMenu() else { return };
-    let check = |on: bool| MF_STRING | if on { MF_CHECKED } else { MF_UNCHECKED };
-    let _ = AppendMenuW(menu, check(chosen.is_none()), 1, w!("Automatic: follow Sonar"));
-    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    for (i, (id, name)) in devices.iter().enumerate() {
-        let _ = AppendMenuW(menu, check(chosen.as_ref() == Some(id)), i + 2, &HSTRING::from(name.replace('&', "&&")));
-    }
-    let k = GetDpiForWindow(hwnd) as f32 / 96.0;
-    let mut p = POINT { x: (184.0 * k) as i32, y: (142.0 * k) as i32 };
-    let _ = ClientToScreen(hwnd, &mut p);
-    let picked = TrackPopupMenu(menu, TPM_RETURNCMD, p.x, p.y, None, hwnd, None).0 as usize;
-    let _ = DestroyMenu(menu);
-    if picked > 0 {
-        with(|a| {
-            a.settings.device_id = devices.get(picked.wrapping_sub(2)).map(|d| d.0.clone());
-            a.settings.save();
-            a.audio.set_manual(a.settings.device_id.clone());
-            a.tell(worker::WM_RELOAD, 0);
-            a.redraw();
-        });
-    }
-}
-
-/// Chooses the screen for the in-game overlay, then shows the overlay there.
-unsafe fn pick_monitor(hwnd: HWND) {
-    let Some((list, chosen)) = with(|a| (a.monitors.clone(), a.settings.game_monitor.clone())) else { return };
-    let Ok(menu) = CreatePopupMenu() else { return };
-    let check = |on: bool| MF_STRING | if on { MF_CHECKED } else { MF_UNCHECKED };
-    let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Show the in-game overlay on"));
-    let _ = AppendMenuW(menu, check(chosen.is_none()), 1, w!("The screen the game is on"));
-    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    for (i, m) in list.iter().enumerate() {
-        let label = format!("{}{}", m.name.replace('&', "&&"), if m.primary { " (main display)" } else { "" });
-        let _ = AppendMenuW(menu, check(chosen.as_ref() == Some(&m.id)), i + 2, &HSTRING::from(label));
-    }
-    let k = GetDpiForWindow(hwnd) as f32 / 96.0;
-    let mut p = POINT { x: (536.0 * k) as i32, y: (220.0 * k) as i32 };
-    let _ = ClientToScreen(hwnd, &mut p);
-    let picked = TrackPopupMenu(menu, TPM_RETURNCMD, p.x, p.y, None, hwnd, None).0 as usize;
-    let _ = DestroyMenu(menu);
-    if picked > 0 {
-        with(|a| {
-            a.settings.game_monitor = list.get(picked.wrapping_sub(2)).map(|m| m.id.clone());
-            a.settings.save();
-            a.tell(worker::WM_RELOAD, 0);
-            a.tell(worker::WM_PREVIEW, 1);
-            a.redraw();
-        });
-    }
-}
-
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
@@ -725,6 +853,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 with(|a| a.frame());
             }
             WM_ERASEBKGND => return LRESULT(1),
+            WM_TIMER if wp.0 == SCREENS => {
+                let _ = KillTimer(Some(hwnd), SCREENS);
+                with(|a| a.refresh_monitors());
+            }
             WM_TIMER => { with(|a| if a.poll() { a.redraw() }); }
             WM_MOUSEMOVE => {
                 let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 });
@@ -742,17 +874,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_MOUSEWHEEL => { with(|a| { a.input.wheel += ((wp.0 >> 16) as i16).signum() as i32; a.redraw() }); }
             WM_KEYDOWN => {
                 let key = VIRTUAL_KEY(wp.0 as u16);
-                if key == VK_ESCAPE {
+                if key == VK_ESCAPE && !with(|a| a.menu.as_ref().is_some_and(|m| !m.closing)).unwrap_or(false) {
                     let _ = DestroyWindow(hwnd);
                 } else {
                     let back = key == VK_TAB && GetKeyState(VK_SHIFT.0 as i32) < 0;
                     with(|a| { a.input.key = Some(if back { VK_BACK } else { key }); a.redraw() });
                 }
             }
-            WM_APP if wp.0 == PICK_MONITOR => pick_monitor(hwnd),
-            WM_APP => pick_device(hwnd),
-            WM_DISPLAYCHANGE => { with(|a| { a.monitors = monitors::list(); a.redraw() }); }
-            worker::WM_DEVICES => { with(|a| { a.audio.refresh(); a.redraw() }); }
+            WM_DISPLAYCHANGE => {
+                with(|a| a.refresh_monitors());
+                // The name of a screen that was just plugged in can arrive a little later.
+                SetTimer(Some(hwnd), SCREENS, 500, None);
+            }
+            WM_KILLFOCUS => { with(|a| a.close_menu()); }
+            worker::WM_DEVICES => { with(|a| { a.audio.refresh(); a.close_menu(); a.redraw() }); }
             WM_SETTINGCHANGE => { with(|a| { a.theme(); a.redraw() }); }
             WM_DPICHANGED => {
                 let dpi = wp.0 as u16 as u32;

@@ -38,7 +38,7 @@ The file is not code-signed, so Windows may show "Windows protected your PC" the
 | Borderless, windowed fullscreen | Works | Visible | Visible |
 | Exclusive fullscreen | Works | Not visible | Visible |
 
-In exclusive fullscreen, Windows either hides another program's window or ends the game's fullscreen mode, which drops you on the desktop. U92Knob always takes the first option, so the game is never interrupted. To see the overlay, set the game to borderless, or pick another monitor for it: the list next to **In borderless games** in the settings appears when more than one screen is connected. If the chosen screen is not connected, the overlay goes back to the game's screen.
+In exclusive fullscreen, Windows either hides another program's window or ends the game's fullscreen mode, which drops you on the desktop. U92Knob always takes the first option, so the game is never interrupted. To see the overlay, set the game to borderless, or pick another monitor for it: the list next to **In borderless games** in the settings appears when more than one screen is connected. Screens can be plugged in and out at any time. While the chosen one is missing, the overlay uses the game's screen.
 
 U92Knob does not inject anything into games.
 

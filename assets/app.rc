@@ -2,8 +2,8 @@
 1 ICON "icon.ico"
 1 24 "app.manifest"
 1 VERSIONINFO
-FILEVERSION 2,2,1,0
-PRODUCTVERSION 2,2,1,0
+FILEVERSION 2,2,2,0
+PRODUCTVERSION 2,2,2,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -11,8 +11,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "U92Knob"
       VALUE "ProductName", "U92Knob"
-      VALUE "FileVersion", "2.2.1"
-      VALUE "ProductVersion", "2.2.1"
+      VALUE "FileVersion", "2.2.2"
+      VALUE "ProductVersion", "2.2.2"
       VALUE "OriginalFilename", "U92Knob.exe"
       VALUE "LegalCopyright", "MIT. Based on SonarKnob by Vladyslav Kovalenko."
     END

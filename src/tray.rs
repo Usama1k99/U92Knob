@@ -83,7 +83,7 @@ unsafe fn add_icon(hwnd: HWND) {
 }
 
 /// Makes classic popup menus follow the dark theme. Undocumented, so a missing export is fine.
-pub unsafe fn dark_menus() {
+unsafe fn dark_menus() {
     if let Ok(ux) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) {
         if let Some(f) = GetProcAddress(ux, PCSTR(135 as _)) {
             const ALLOW_DARK: i32 = 1;

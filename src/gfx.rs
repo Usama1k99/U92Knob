@@ -237,6 +237,22 @@ impl Canvas {
         }
     }
 
+    /// Runs `draw` with everything it draws made see-through.
+    pub fn faded(&self, opacity: f32, draw: impl FnOnce()) {
+        const ALL: Rect = Rect { x: -1e6, y: -1e6, w: 2e6, h: 2e6 };
+        self.clipped(ALL, opacity, draw);
+    }
+
+    /// Like `faded`, and cuts off what falls outside `r`.
+    pub fn clipped(&self, r: Rect, opacity: f32, draw: impl FnOnce()) {
+        let layer = D2D1_LAYER_PARAMETERS { contentBounds: r.d2d(), maskTransform: Matrix3x2::identity(), opacity, ..Default::default() };
+        unsafe {
+            self.rt.PushLayer(&layer, None);
+            draw();
+            self.rt.PopLayer();
+        }
+    }
+
     /// Speaker icon, `size` units square with its top-left corner at `at`.
     pub fn speaker(&self, at: (f32, f32), size: f32, st: &SpeakerState, c: Color) {
         let k = size / 20.0;
