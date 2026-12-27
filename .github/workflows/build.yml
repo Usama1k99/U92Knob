@@ -49,6 +49,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: U92Knob
@@ -58,13 +60,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > notes.md <<'EOF'
-          **Download `U92Knob.exe` below and run it.** There is nothing to install: no .NET, no runtime, no setup.
-
-          It appears in the system tray. Click the icon for settings, where you can also turn on "Start with Windows".
-
-          The file is not code-signed, so Windows may show "Windows protected your PC" the first time. Choose **More info**, then **Run anyway**. `U92Knob.exe.sha256` lets you check that the download is intact.
-
-          Needs 64-bit Windows 10 or 11.
-          EOF
+          size=$(awk "BEGIN { printf \"%.1f\", $(stat -c %s dist/U92Knob.exe) / 1048576 }")
+          sed "s/@SIZE@/$size/" .github/release-notes.md > notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "U92Knob $GITHUB_REF_NAME" --notes-file notes.md
