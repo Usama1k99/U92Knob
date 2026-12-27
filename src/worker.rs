@@ -4,7 +4,7 @@ use crate::{
     audio::Audio,
     fullscreen, hook,
     overlay::{Hit, Overlay},
-    settings::Settings,
+    settings::{Press, Settings},
     sonar,
 };
 use std::{cell::RefCell, sync::{atomic::Ordering::Relaxed, mpsc::Sender, Mutex}};
@@ -91,6 +91,9 @@ impl Worker {
     }
 
     fn key(&mut self, vk: VIRTUAL_KEY, ours: bool) {
+        if ours && vk == VK_VOLUME_MUTE && self.settings.press == Press::PlayPause {
+            return play_pause();
+        }
         let step = self.settings.step_percent;
         self.audio.sync();
         if ours {
@@ -135,6 +138,7 @@ impl Worker {
     fn publish(&self) {
         let dev = self.audio.current();
         hook::READY.store(dev.is_some(), Relaxed);
+        hook::PLAY_PAUSE.store(self.settings.press == Press::PlayPause, Relaxed);
         *DEVICE.lock().unwrap() = dev.map(|d| d.name.clone());
     }
 
@@ -153,6 +157,15 @@ impl Worker {
         }
         self.show();
     }
+}
+
+/// Presses the media key, so Windows picks the player just as it does for a real one.
+fn play_pause() {
+    let key = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_MEDIA_PLAY_PAUSE, dwFlags: KEYEVENTF_EXTENDEDKEY | flags, ..Default::default() } },
+    };
+    unsafe { SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32) };
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

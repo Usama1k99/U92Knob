@@ -11,6 +11,8 @@ use windows::{
 
 /// True while there is a device to control. Otherwise keys go to Windows untouched.
 pub static READY: AtomicBool = AtomicBool::new(false);
+/// True while a knob press means play/pause. That needs no audio device, so it ignores `READY`.
+pub static PLAY_PAUSE: AtomicBool = AtomicBool::new(false);
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static MESSAGE: AtomicU32 = AtomicU32::new(0);
 static HELD: AtomicU32 = AtomicU32::new(0);
@@ -30,14 +32,15 @@ unsafe extern "system" fn callback(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             let bit = 1 << (vk - VK_VOLUME_MUTE.0 as u32);
             match wparam.0 as u32 {
                 WM_KEYDOWN | WM_SYSKEYDOWN => {
-                    let ready = READY.load(Relaxed);
-                    // A held mute key must not flip back and forth.
+                    let press = vk == VK_VOLUME_MUTE.0 as u32;
+                    let ours = READY.load(Relaxed) || press && PLAY_PAUSE.load(Relaxed);
+                    // A held press must not flip back and forth.
                     let repeat = HELD.load(Relaxed) & bit != 0;
-                    if !(repeat && vk == VK_VOLUME_MUTE.0 as u32) {
+                    if !(repeat && press) {
                         let hwnd = HWND(TARGET.load(Relaxed) as _);
-                        let _ = PostMessageW(Some(hwnd), MESSAGE.load(Relaxed), WPARAM(vk as usize), LPARAM(ready as isize));
+                        let _ = PostMessageW(Some(hwnd), MESSAGE.load(Relaxed), WPARAM(vk as usize), LPARAM(ours as isize));
                     }
-                    if ready {
+                    if ours {
                         HELD.fetch_or(bit, Relaxed);
                         return LRESULT(1);
                     }

@@ -8,7 +8,7 @@ use crate::{
     autostart,
     gfx::*,
     overlay,
-    settings::{GameMode, Position, Settings},
+    settings::{GameMode, Position, Press, Settings},
     tray, worker,
 };
 use std::{cell::RefCell, collections::HashMap, time::Instant};
@@ -374,9 +374,9 @@ impl App {
             self.window.Clear(Some(&self.pal.bg));
         }
         self.hero();
-        self.desktop_card(Rect::new(24.0, 184.0, 328.0, 276.0), &mut preview);
-        self.game_card(Rect::new(368.0, 184.0, 328.0, 276.0), &mut preview);
-        self.behaviour_card(Rect::new(24.0, 476.0, 672.0, 96.0));
+        self.desktop_card(Rect::new(24.0, 176.0, 328.0, 268.0), &mut preview);
+        self.game_card(Rect::new(368.0, 176.0, 328.0, 268.0), &mut preview);
+        self.behaviour_card(Rect::new(24.0, 460.0, 672.0, 112.0));
         self.footer();
         let lost = unsafe { self.window.EndDraw(None, None) }.is_err();
 
@@ -506,13 +506,13 @@ impl App {
             self.settings.show_overlay ^= true;
         }
         let on = self.settings.show_overlay;
-        if let Some(p) = self.screen(30, Rect::new(x, r.y + 90.0, r.w - 36.0, 128.0), self.settings.position, false, on) {
+        if let Some(p) = self.screen(30, Rect::new(x, r.y + 90.0, r.w - 36.0, 120.0), self.settings.position, false, on) {
             self.settings.position = p;
             *preview = Some(false);
         }
         self.c.text("Click where the overlay should appear.", &self.fonts.small, Rect::new(x, r.y + 56.0, 280.0, 18.0), Align::Left, self.pal.dim);
-        self.label("Show device name", x, r.y + 247.0, 200.0);
-        if self.toggle(21, right, r.y + 247.0, self.settings.show_device_name) {
+        self.label("Show device name", x, r.y + 239.0, 200.0);
+        if self.toggle(21, right, r.y + 239.0, self.settings.show_device_name) {
             self.settings.show_device_name ^= true;
             *preview = on.then_some(false);
         }
@@ -529,19 +529,19 @@ impl App {
             *preview = (modes[i] != GameMode::Off).then_some(true);
         }
         let on = self.settings.game_mode != GameMode::Off;
-        if let Some(p) = self.screen(50, Rect::new(x, r.y + 90.0, r.w - 36.0, 128.0), self.settings.game_position, true, on) {
+        if let Some(p) = self.screen(50, Rect::new(x, r.y + 90.0, r.w - 36.0, 120.0), self.settings.game_position, true, on) {
             self.settings.game_position = p;
             *preview = Some(true);
         }
         // Not an option: Windows never shows overlays there, so say so instead of offering one.
-        let mid = r.y + 247.0;
+        let mid = r.y + 239.0;
         self.label("Exclusive fullscreen", x, mid, 140.0);
         self.c.text("Knob works, no overlay", &self.fonts.small, Rect::new(x + 140.0, mid - 10.0, r.w - 176.0, 20.0), Align::Right, self.pal.dim);
     }
 
     fn behaviour_card(&mut self, r: Rect) {
         self.card(r);
-        let rows = [r.y + 30.0, r.y + 66.0];
+        let rows = [r.y + 24.0, r.y + 56.0, r.y + 88.0];
         let x = r.x + 18.0;
         self.label("Change per knob turn", x, rows[0], 170.0);
         if let Some(v) = self.slider(60, Rect::new(200.0, rows[0] - 10.0, 160.0, 20.0), self.settings.step_percent, 1, 10) {
@@ -549,17 +549,23 @@ impl App {
         }
         let step = self.settings.step_percent;
         self.value(&format!("{step}%"), step == 2, rows[0]);
-        self.label("Overlay stays for", x, rows[1], 170.0);
-        if let Some(v) = self.slider(61, Rect::new(200.0, rows[1] - 10.0, 160.0, 20.0), self.settings.duration_ms / 250, 2, 20) {
+        self.label("Pressing the knob", x, rows[1], 170.0);
+        let actions = [Press::Mute, Press::PlayPause];
+        let picked = actions.iter().position(|a| *a == self.settings.press).unwrap_or(0);
+        if let Some(i) = self.segments(64, Rect::new(200.0, rows[1] - 13.0, 212.0, 26.0), &["Mute", "Play / pause"], picked) {
+            self.settings.press = actions[i];
+        }
+        self.label("Overlay stays for", x, rows[2], 170.0);
+        if let Some(v) = self.slider(61, Rect::new(200.0, rows[2] - 10.0, 160.0, 20.0), self.settings.duration_ms / 250, 2, 20) {
             self.settings.duration_ms = v * 250;
         }
         let ms = self.settings.duration_ms;
-        self.value(&format!("{} s", ms as f32 / 1000.0), ms == 2000, rows[1]);
+        self.value(&format!("{} s", ms as f32 / 1000.0), ms == 2000, rows[2]);
 
         self.c.line((536.0, r.y + 18.0), (536.0, r.y + r.h - 18.0), self.pal.line, 1.0);
-        self.c.text("Start with", &self.fonts.body, Rect::new(556.0, r.y + 28.0, 80.0, 20.0), Align::Left, self.pal.text);
-        self.c.text("Windows", &self.fonts.body, Rect::new(556.0, r.y + 46.0, 80.0, 20.0), Align::Left, self.pal.text);
-        if self.toggle(62, r.x + r.w - 18.0, r.y + 48.0, self.autostart) {
+        self.c.text("Start with", &self.fonts.body, Rect::new(556.0, r.y + 36.0, 80.0, 20.0), Align::Left, self.pal.text);
+        self.c.text("Windows", &self.fonts.body, Rect::new(556.0, r.y + 54.0, 80.0, 20.0), Align::Left, self.pal.text);
+        if self.toggle(62, r.x + r.w - 18.0, r.y + 56.0, self.autostart) {
             self.autostart ^= true;
         }
     }

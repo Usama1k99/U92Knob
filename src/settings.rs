@@ -47,11 +47,20 @@ pub enum GameMode {
     Off,
 }
 
+/// What pressing the knob does. Windows cannot tell it from any other mute key.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "kebab-case")]
+pub enum Press {
+    Mute,
+    PlayPause,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Settings {
     /// Volume change per knob detent. 2 uses Windows' own stepping.
     pub step_percent: u32,
+    pub press: Press,
     pub show_overlay: bool,
     pub duration_ms: u32,
     pub position: Position,
@@ -66,6 +75,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             step_percent: 2,
+            press: Press::Mute,
             show_overlay: true,
             duration_ms: 2000,
             position: Position::BottomCenter,
@@ -182,5 +192,12 @@ mod tests {
     fn missing_fields_use_defaults() {
         let s: Settings = serde_json::from_str(r#"{"game_position":"top-left"}"#).unwrap();
         assert_eq!(s, Settings { game_position: Position::TopLeft, ..Default::default() });
+        assert_eq!(s.press, Press::Mute);
+    }
+
+    #[test]
+    fn reads_the_press_action() {
+        let s: Settings = serde_json::from_str(r#"{"press":"play-pause"}"#).unwrap();
+        assert_eq!(s, Settings { press: Press::PlayPause, ..Default::default() });
     }
 }

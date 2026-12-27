@@ -22,6 +22,7 @@ The file is not code-signed, so Windows may show "Windows protected your PC" the
 ## What it does
 
 - **Steps like Windows.** Each detent moves along the same 2% grid Windows uses: from 31% up goes to 34, down goes to 30. Turning up unmutes, turning down does not. You can pick another step from 1% to 10%.
+- **Press to mute, or to play and pause.** Choose what pressing the knob does. Play/pause works with whatever Windows is playing: Spotify, a browser, a video player.
 - **Looks and moves like the Windows 11 flyout.** Position, size, timing and curves were measured from the real one. It runs at your screen's refresh rate.
 - **Small in games.** Over a borderless game it becomes a slim pill close to the screen edge. Choose any corner or centre edge, use the full-size overlay, or turn it off.
 - **Follows Sonar.** Change Sonar's output device and the knob follows. Streamer mode is supported. With Sonar off, it controls the Windows default device.
@@ -48,7 +49,7 @@ Exit SonarKnob first. On its first start, U92Knob imports SonarKnob's settings. 
 
 ## How it works
 
-- A low-level keyboard hook catches the three volume keys. It only posts a message and returns, so typing is never delayed. If there is no device to control, the keys go to Windows untouched.
+- A low-level keyboard hook catches the three volume keys (up, down and mute, which is the knob press). It only posts a message and returns, so typing is never delayed. If there is no device to control, the keys go to Windows untouched.
 - A second thread changes the volume through Windows' own `IAudioEndpointVolume` interface and draws the overlay with Direct2D.
 - The device comes from Sonar's settings database, opened read-only: `%ProgramData%\SteelSeries\GG\apps\sonar\db\database.db`. It is read again only when the file changes. If it cannot be read, U92Knob looks for the device a SteelSeries process is playing to.
 - The overlay window is layered and click-through while a game is in front. That combination matters: any other topmost window ends exclusive fullscreen, even one that never takes focus.
@@ -66,6 +67,7 @@ Settings are stored in `%APPDATA%\U92Knob\settings.json`.
 
 ## Limits
 
+- Windows sees a knob press as the ordinary mute key. If you set it to play/pause, every mute key on the PC does the same, including a separate one on your keyboard. You can still mute from the settings window or by clicking the speaker on the desktop overlay.
 - If Sonar sends its channels to different devices, the knob controls the *Game* channel's device.
 - The settings window works with the keyboard, but does not describe itself to screen readers yet.
 
